@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pasto Norte - Gestão Iranduba</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    
+    <style>
+        :root { 
+            --primary: #2e7d32; 
+            --secondary: #fbc02d; 
+            --danger: #d32f2f; 
+            --light: #f4f7f6; 
+            --dark: #333; 
+            --white: #ffffff; 
+        }
+
+        body { font-family: 'Segoe UI', sans-serif; background-color: var(--light); margin: 0; padding-bottom: 90px; color: var(--dark); }
+        header { background-color: var(--primary); color: var(--white); padding: 1.5rem; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        
+        .status-bar { background: #e0e0e0; font-size: 0.85rem; padding: 8px 15px; display: flex; justify-content: space-between; font-weight: bold; }
+        .container { padding: 15px; max-width: 600px; margin: auto; }
+        
+        .card { background: var(--white); border-radius: 15px; padding: 20px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        h2 { color: var(--primary); font-size: 1.2rem; margin-top: 0; }
+        
+        .btn-main { background: var(--primary); color: var(--white); border: none; padding: 15px; border-radius: 10px; width: 100%; font-size: 1rem; font-weight: bold; cursor: pointer; transition: 0.2s; }
+        .btn-main:active { transform: scale(0.98); }
+
+        select { width: 100%; padding: 12px; margin: 10px 0; border: 2px solid #ddd; border-radius: 8px; font-size: 1rem; }
+
+        /* Estilização dos Resultados Detalhados */
+        #resultadoManejo { margin-top: 15px; background: #e8f5e9; padding: 15px; border-left: 5px solid var(--primary); border-radius: 8px; }
+        .info-label { font-weight: bold; color: var(--primary); display: block; margin-top: 10px; }
+        .aptidao-box { background: var(--white); padding: 10px; border-radius: 8px; margin-top: 5px; border: 1px solid #c8e6c9; font-size: 0.9rem; }
+        .deficiencia-box { background: #ffebee; color: #b71c1c; padding: 10px; border-radius: 8px; margin-top: 5px; border-left: 4px solid var(--danger); font-size: 0.9rem; }
+        
+        /* Câmera Fullscreen */
+        #cameraArea { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 2000; background: #000; }
+        #webcam-container { width: 100%; height: 70vh; display: flex; justify-content: center; overflow: hidden; }
+        #webcam-container canvas { width: 100%; height: 100%; object-fit: cover; }
+        .camera-ui { position: absolute; bottom: 0; width: 100%; background: var(--white); padding: 30px 20px; border-radius: 30px 30px 0 0; text-align: center; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+
+<header><h1>PASTO NORTE</h1></header>
+
+<div class="status-bar">
+    <span>📍 Iranduba - AM</span>
+    <span id="connection-status">🟢 Online</span>
+</div>
+
+<div class="container">
+    <div class="card" style="border: 2px solid var(--primary);">
+        <h2>📸 Identificar via IA</h2>
+        <p style="font-size: 0.9rem; color: #555;">Use a câmera para identificar o gênero e espécie automaticamente.</p>
+        <button class="btn-main" onclick="initIA()">ABRIR CÂMERA IA</button>
+    </div>
+
+    <div class="card">
+        <h2>📏 Informações Técnicas</h2>
+        <label>Capim Selecionado:</label>
+        <select id="capimSelect" onchange="calcularManejo()">
+            <option value="">-- Aguardando Identificação --</option>
+            <option value="mombaca">Mombaça</option>
+            <option value="marandu">Marandu (Braquiarão)</option>
+            <option value="quicuio">Quicuio-da-Amazônia</option>
+        </select>
+
+        <div id="resultadoManejo" style="display:none;">
+            </div>
+    </div>
+</div>
+
+<div id="cameraArea">
+    <div id="webcam-container"></div>
+    <div class="camera-ui">
+        <h3 id="statusIA">Analisando Pastagem...</h3>
+        <p id="label-container">Posicione a folha no centro.</p>
+        <button class="btn-main" onclick="fecharCamera()" style="background-color: var(--danger);">CANCELAR</button>
+    </div>
+</div>
+
+<script>
+    // Link do seu modelo Teachable Machine
+    const URL_MODELO = "https://teachablemachine.withgoogle.com/models/rXFA7QGH_/"; 
+
+    let model, webcam, maxPredictions;
+
+    // Inicializa a IA e a Câmera
+    async function initIA() {
+        document.getElementById('cameraArea').style.display = 'block';
+        document.getElementById('statusIA').innerText = "Carregando IA...";
+
+        try {
+            model = await tmImage.load(URL_MODELO + "model.json", URL_MODELO + "metadata.json");
+            maxPredictions = model.getTotalClasses();
+
+            webcam = new tmImage.Webcam(window.innerWidth, window.innerHeight, false);
+            await webcam.setup({ facingMode: "environment" }); // Câmera Traseira
+            await webcam.play();
+            
+            document.getElementById("webcam-container").appendChild(webcam.canvas);
+            window.requestAnimationFrame(loop);
+        } catch (e) {
+            alert("Erro ao acessar câmera. Verifique se está usando HTTPS.");
+            fecharCamera();
+        }
+    }
+
+    async function loop() {
+        if (webcam) {
+            webcam.update();
+            await predict();
+            window.requestAnimationFrame(loop);
+        }
+    }
+
+    async function predict() {
+        const prediction = await model.predict(webcam.canvas);
+        let maiorProb = 0;
+        let classeVencedora = "";
+
+        for (let i = 0; i < maxPredictions; i++) {
+            if (prediction[i].probability > maiorProb) {
+                maiorProb = prediction[i].probability;
+                classeVencedora = prediction[i].className;
+            }
+        }
+
+        document.getElementById("label-container").innerHTML = 
+            `Detectado: <b>${classeVencedora}</b> (${(maiorProb * 100).toFixed(0)}%)`;
+
+        if (maiorProb > 0.90) {
+            confirmarIdentificacao(classeVencedora);
+        }
+    }
+
+    function confirmarIdentificacao(nome) {
+        const select = document.getElementById('capimSelect');
+        const n = nome.toLowerCase();
+
+        if (n.includes("mombaca")) select.value = "mombaca";
+        else if (n.includes("marandu") || n.includes("braquiarao")) select.value = "marandu";
+        else if (n.includes("quicuio")) select.value = "quicuio";
+
+        document.getElementById('statusIA').innerText = "✅ IDENTIFICADO!";
+        setTimeout(() => {
+            fecharCamera();
+            calcularManejo();
+        }, 1200);
+    }
+
+    function fecharCamera() {
+        if (webcam) { webcam.stop(); }
+        document.getElementById('cameraArea').style.display = 'none';
+        document.getElementById("webcam-container").innerHTML = "";
+    }
+
+    // Função que exibe as informações detalhadas que você pediu
+    function calcularManejo() {
+        const capim = document.getElementById('capimSelect').value;
+        const resDiv = document.getElementById('resultadoManejo');
+        
+        const bancoDados = {
+            mombaca: {
+                titulo: "Mombaça",
+                cientifico: "Panicum maximus cv. Mombaça",
+                entrada: 90, saida: 40, descanso: "28 a 32",
+                aptidao: "Pastejo direto, fenação e silagem. Alta produção de biomassa para gado de corte e leite.",
+                deficiencia: "Exige alta fertilidade de solo. Baixa tolerância ao encharcamento e ao fogo.",
+                dica: "Cuidado: se passar do ponto, vira touceira difícil de manejar."
+            },
+            marandu: {
+                titulo: "Marandu (Braquiarão)",
+                cientifico: "Urochloa brizantha cv. Marandu",
+                entrada: 30, saida: 15, descanso: "30 a 35",
+                aptidao: "Pastejo direto. Boa resistência à cigarrinha-das-pastagens.",
+                deficiencia: "Não tolera solos encharcados (morte súbita). Sensível ao sombreamento.",
+                dica: "Ideal para solos bem drenados em Iranduba."
+            },
+            quicuio: {
+                titulo: "Quicuio-da-Amazônia",
+                cientifico: "Urochloa humidicola",
+                entrada: 25, saida: 15, descanso: "21 a 28",
+                aptidao: "Excelente para áreas de várzea e solos com baixa fertilidade.",
+                deficiencia: "Baixo valor proteico. Crescimento inicial lento. Difícil de eliminar da área.",
+                dica: "A melhor escolha para terrenos que alagam parte do ano."
+            }
+        };
+
+        if(capim && bancoDados[capim]) {
+            const d = bancoDados[capim];
+            resDiv.style.display = 'block';
+            resDiv.innerHTML = `
+                <div style="border-bottom: 2px solid var(--primary); padding-bottom: 8px; margin-bottom: 12px;">
+                    <strong style="font-size: 1.1rem; color: var(--primary);">${d.titulo}</strong><br>
+                    <small><i>${d.cientifico}</i></small>
+                </div>
+                
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 0.85rem;">
+                    <p><b>🌱 Entrada:</b> ${d.entrada} cm</p>
+                    <p><b>🐄 Saída:</b> ${d.saida} cm</p>
+                    <p><b>⏳ Descanso:</b> ${d.descanso} dias</p>
+                </div>
+
+                <span class="info-label">✅ Aptidão:</span>
+                <div class="aptidao-box">${d.aptidao}</div>
+
+                <span class="info-label">⚠️ Deficiências:</span>
+                <div class="deficiencia-box">${d.deficiencia}</div>
+
+                <p style="margin-top: 15px; font-size: 0.85rem; font-style: italic; color: #555;">
+                    <b>💡 Dica Técnica:</b> ${d.dica}
+                </p>
+            `;
+        } else {
+            resDiv.style.display = 'none';
+        }
+    }
+</script>
+</body>
+</html>
